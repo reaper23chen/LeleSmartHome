@@ -1,13 +1,33 @@
-"use strict";
-const $=id=>document.getElementById(id);
-let logs=[],position=9;
-try {const v=JSON.parse(localStorage.getItem("lele.pwa.logs")||"[]");if(Array.isArray(v))logs=v.filter(x=>typeof x==="string").slice(0,200);$("storage").textContent="本機紀錄儲存可讀取";}catch(e){$("storage").textContent="本機儲存不可用";}
-function save(){try{localStorage.setItem("lele.pwa.logs",JSON.stringify(logs));}catch(e){$("storage").textContent="儲存失敗，紀錄僅保留於本次使用";}}
-function draw(){const g=$("door");g.replaceChildren();for(let i=0;i<position;i++){const r=document.createElementNS("http://www.w3.org/2000/svg","rect");for(const [k,v] of Object.entries({x:50,y:49+i*13,width:200,height:11,rx:2}))r.setAttribute(k,v);g.append(r);}}
-function render(){ $("logs").replaceChildren();$("empty").hidden=logs.length>0;for(const line of logs){const li=document.createElement("li");li.textContent=line;$("logs").append(li);}}
-document.querySelectorAll("[data-action]").forEach(b=>b.addEventListener("click",()=>{if($("lock").checked)return;const a=b.dataset.action;if(a==="上升")position=2;if(a==="下降")position=9;draw();$("status").textContent="模擬："+a;logs.unshift(new Date().toLocaleString("zh-TW")+" "+a);logs=logs.slice(0,200);save();render();}));
-$("lock").addEventListener("change",()=>document.querySelectorAll("[data-action]").forEach(b=>b.disabled=$("lock").checked));
-$("clear").addEventListener("click",()=>{if(confirm("清除所有模擬紀錄？")){logs=[];save();render();}});
-document.querySelectorAll("[data-tab]").forEach(b=>b.addEventListener("click",()=>{for(const id of ["home","history","settings"])$(id).hidden=id!==b.dataset.tab;document.querySelectorAll("[data-tab]").forEach(x=>{if(x===b)x.setAttribute("aria-current","page");else x.removeAttribute("aria-current");});}));
-draw();render();
-if("serviceWorker" in navigator && window.isSecureContext){navigator.serviceWorker.register("./sw.js").then(()=>navigator.serviceWorker.ready).then(()=>{$("cache").textContent="離線快取已準備（請實測）";}).catch(()=>{$("cache").textContent="離線快取建立失敗";});}else{$("cache").textContent="需 HTTPS 網站才能啟用離線快取";}
+'use strict';
+const $=id=>document.getElementById(id), KEY='lele-v21-state', PIN='lele-v21-pin';
+const names={light:'客廳照明',ac:'冷氣',garage:'車庫門'}, scenes={home:'回家',away:'離家',sleep:'睡眠'};
+const fresh=()=>({devices:{light:false,ac:false,garage:false},temp:26,schedules:[],logs:[]});
+function valid(x){if(!x||!x.devices||!Object.keys(names).every(k=>typeof x.devices[k]==='boolean')||!Number.isInteger(x.temp)||x.temp<16||x.temp>30||!Array.isArray(x.schedules)||x.schedules.length>100||!Array.isArray(x.logs))throw Error('格式不符');return {devices:Object.fromEntries(Object.keys(names).map(k=>[k,x.devices[k]])),temp:x.temp,schedules:x.schedules.map(s=>{if(!s||!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.time)||!Object.hasOwn(scenes,s.scene))throw Error('排程格式錯誤');return {time:s.time,scene:s.scene,last:typeof s.last==='string'?s.last:''}}),logs:x.logs.filter(v=>typeof v==='string').slice(0,100).map(v=>v.slice(0,300))}}
+let state=fresh();try{const raw=localStorage.getItem(KEY);if(raw)state=valid(JSON.parse(raw))}catch(e){alert('無法讀取本機資料，使用預設值。')}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){alert('本機儲存失敗，請匯出備份。')}render()}
+function log(s){state.logs.unshift(new Date().toLocaleString('zh-TW')+' · '+s);state.logs=state.logs.slice(0,100)}
+function el(tag,text){const e=document.createElement(tag);e.textContent=text;return e}
+function render(){ $('devices').replaceChildren();for(const k of Object.keys(names)){const r=el('div','');r.className='line';r.append(el('span',names[k]));const b=el('button',state.devices[k]?'開啟':'關閉');b.className=state.devices[k]?'on':'';b.onclick=()=>toggle(k);r.append(b);$('devices').append(r)}$('temp').textContent=state.temp+'°C';$('logs').replaceChildren(...state.logs.slice(0,20).map(v=>el('li',v)));$('schedules').replaceChildren();state.schedules.forEach((s,i)=>{const r=el('div','');r.className='line';r.append(el('span',s.time+' · '+scenes[s.scene]));const b=el('button','刪除');b.onclick=()=>{state.schedules.splice(i,1);save()};r.append(b);$('schedules').append(r)});}
+function toggle(k,value=!state.devices[k]){if(k==='garage'&&!confirm('確認模擬操作車庫門？'))return;state.devices[k]=value;log(names[k]+(value?' 開啟':' 關閉'));save()}
+function scene(k){state.devices.light=k==='home';state.devices.ac=k!=='away';if(k==='sleep')state.temp=26;log('情境：'+scenes[k]);save()}
+document.querySelectorAll('[data-scene]').forEach(b=>b.onclick=()=>scene(b.dataset.scene));for(const [id,d] of [['minus',-1],['plus',1]])$(id).onclick=()=>{state.temp=Math.max(16,Math.min(30,state.temp+d));log('冷氣設定 '+state.temp+'°C');save()};
+$('add').onclick=()=>{if(!$('time').value||state.schedules.length>=100)return;state.schedules.push({time:$('time').value,scene:$('scene').value,last:''});save()};
+function tick(){if(!$('lock').hidden)return;const n=new Date(), t=String(n.getHours()).padStart(2,'0')+':'+String(n.getMinutes()).padStart(2,'0'), day=n.toDateString();for(const s of state.schedules){if(s.time===t&&s.last!==day){s.last=day;scene(s.scene)}}}setInterval(tick,5000);
+$('clear').onclick=()=>{if(confirm('清除所有操作紀錄？')){state.logs=[];save()}};
+$('export').onclick=()=>{const a=el('a','');a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));a.download='lele-v21-backup.json';document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)};
+$('import').onclick=()=>$('file').click();$('file').onchange=async()=>{try{const f=$('file').files[0];if(!f)return;if(f.size>1000000)throw Error('檔案太大');const next=valid(JSON.parse(await f.text()));if(confirm('以備份取代目前 V2.1 資料？')){state=next;log('還原備份');save()}}catch(e){alert('還原失敗：'+e.message)}finally{$('file').value=''}};
+const getPin=()=>localStorage.getItem(PIN);$('pin').onclick=()=>{const old=getPin();if(old&&prompt('輸入目前 PIN')!==old)return;const p=prompt('設定 4–8 位數 PIN；留空移除');if(p===null)return;if(p===''){localStorage.removeItem(PIN);return}if(!/^\d{4,8}$/.test(p)){alert('格式不符');return}localStorage.setItem(PIN,p);alert('已設定')};$('lockbtn').onclick=()=>{if(getPin())$('lock').hidden=false;else alert('請先設定 PIN')};$('unlock').onclick=()=>{if($('code').value===getPin()){$('lock').hidden=true;$('code').value='';tick()}else alert('PIN 不符')};if(getPin())$('lock').hidden=false;
+const commands=Object.create(null);
+for(const [words,action] of [
+[['開燈','打開燈','打開電燈','開啟客廳照明','開客廳燈','開啟燈光'],()=>toggle('light',true)],
+[['關燈','關閉燈','關掉燈','關閉電燈','關閉客廳照明','關客廳燈'],()=>toggle('light',false)],
+[['開冷氣','打開冷氣','開啟冷氣'],()=>toggle('ac',true)],
+[['關冷氣','關閉冷氣','關掉冷氣'],()=>toggle('ac',false)],
+[['回家','回家模式'],()=>scene('home')],[['離家','離家模式'],()=>scene('away')],[['睡眠','睡覺','晚安','睡眠模式'],()=>scene('sleep')]])for(const w of words)commands[w]=action;
+const hint=t=>$('voiceStatus').textContent=t;
+function execute(raw){if(!$('lock').hidden)return;const t=raw.normalize('NFKC').replace(/[\s，。！？、,.!?]/g,'').replace(/^請幫我|^幫我|^請/g,'');if(commands[t]){commands[t]();hint('已執行：'+t)}else hint('未支援的指令：'+t+'。請試開燈、關燈、開冷氣或回家。')}
+$('execute').onclick=()=>execute($('command').value);$('command').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();execute($('command').value)}};
+let recognition=null;
+const fallback=t=>hint(t+'。請使用下方輸入框與 iPhone 鍵盤麥克風，或直接打字。');
+$('voice').onclick=()=>{if(recognition){recognition.abort();return}const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){fallback('瀏覽器不支援網頁語音辨識');$('command').focus();return}try{const r=new R();recognition=r;r.lang='zh-TW';r.continuous=false;r.interimResults=false;let finished=false;r.onstart=()=>{hint('正在聆聽…');$('voice').textContent='停止語音'};r.onresult=e=>{finished=true;const t=e.results[0][0].transcript;$('command').value=t;execute(t)};r.onerror=e=>{finished=true;const errors={'not-allowed':'麥克風或語音權限未允許','service-not-allowed':'語音服務未允許','network':'語音服務網路錯誤','no-speech':'未收到語音','audio-capture':'無法取得麥克風','aborted':'已停止語音','language-not-supported':'語言不受支援'};fallback((errors[e.error]||'語音辨識失敗')+'（'+e.error+'）')};r.onend=()=>{recognition=null;$('voice').textContent='中文語音';if(!finished)fallback('語音已結束，未取得指令')};r.start()}catch(e){recognition=null;$('voice').textContent='中文語音';fallback('語音無法啟動（'+e.name+'）')}};
+function status(){ $('status').textContent=(navigator.onLine?'網路已連線':'離線模式')+' · '+(navigator.serviceWorker?.controller?'離線快取已啟用':'快取尚待確認') }window.addEventListener('online',status);window.addEventListener('offline',status);if('serviceWorker'in navigator){navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(status).catch(()=>{$('status').textContent='離線快取安裝失敗'}) ;navigator.serviceWorker.addEventListener('controllerchange',status)}render();status();tick();
